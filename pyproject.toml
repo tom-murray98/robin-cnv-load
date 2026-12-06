@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "robin-cnv-load"
+version = "0.1.0"
+description = "Calculate autosomal CNV load and render cached ROBIN cohort profiles"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "scipy>=1.10", "ruptures>=1.1.9", "matplotlib>=3.6"]
+
+[project.scripts]
+cnv-load = "cnv_load_cli:main"
+cnv-load-plot = "cnv_load_plot_cli:main"
+
+[tool.setuptools]
+py-modules = ["cnv_load", "cohort", "cohort_classification", "cohort_coverage", "cohort_heatmap", "manifest_workflow", "cnv_load_cli", "cnv_load_plot_cli"]

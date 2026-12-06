@@ -84,21 +84,38 @@ def finite_runs(values):
     return zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1))
 
 
-def analyse(track, width, *, delta=False, baseline=2., method='kernel', penalty=10.,
-            gain=.3, loss=-.3, lengths=None, masks=None, whole_fraction=.9):
+def analyse(track, width, *, delta=False, baseline=None, method='kernel', penalty=10.,
+            gain=None, loss=None, lengths=None, masks=None, whole_fraction=.9):
     """Segment finite unmasked runs; retain exact source-bin coordinates and bp weights."""
     if not np.isfinite(whole_fraction) or not .5 < whole_fraction <= 1:
         raise ValueError("Whole-chromosome fraction must be greater than 0.5 and at most 1")
     lengths, masks = lengths or {}, masks or {}
+    gain = (.5 if delta else .3) if gain is None else gain
+    loss = (-.5 if delta else -.3) if loss is None else loss
+    if not np.isfinite(gain) or not np.isfinite(loss) or not loss < 0 < gain:
+        raise ValueError('Require finite loss < 0 < gain thresholds')
+    copies_by_chrom = {c: np.asarray(v, dtype=float)
+                       for c, v in track.items() if c in {f'chr{i}' for i in range(1, 23)}}
+    if not copies_by_chrom:
+        raise ValueError('No autosomal arrays')
+    track = copies_by_chrom
+    baseline_method = 'autosomal_median' if baseline is None else 'fixed'
+    if baseline is None:
+        valid_values = np.concatenate([v[np.isfinite(v) & ((v >= 0) | delta)] for v in track.values()])
+        if not len(valid_values):
+            raise ValueError('No valid autosomal bins for median baseline')
+        baseline = float(np.median(valid_values))
+    if not np.isfinite(baseline) or (not delta and baseline <= 0):
+        raise ValueError('Autosomal baseline must be finite, and positive for linear profiles')
     segments, per_chrom = [], []
     for chrom in sorted(track, key=lambda k: int(k[3:])):
         values = track[chrom]
-        # CNV3 is sample minus reference, so restore expected diploid baseline.
-        copies = values + baseline if delta else values.copy()
-        # Negative estimates are unusable; zero is retained as a potential deletion.
-        valid = np.isfinite(copies) & (copies >= 0)
-        log2 = np.full(len(copies), np.nan)
-        log2[valid] = np.log2(np.maximum(copies[valid], baseline * 1e-6) / baseline)
+        valid = np.isfinite(values) & ((values >= 0) | delta)
+        transformed = np.full(len(values), np.nan)
+        if delta:
+            transformed[valid] = values[valid] - baseline
+        else:
+            transformed[valid] = np.log2(np.maximum(values[valid], baseline * 1e-6) / baseline)
         span = len(values) * width
         if lengths:
             if chrom not in lengths:
@@ -107,9 +124,9 @@ def analyse(track, width, *, delta=False, baseline=2., method='kernel', penalty=
         counts = dict(gain_bp=0, loss_bp=0, neutral_bp=0)
         for region_start, region_end in subtract(0, span, masks.get(chrom, [])):
             lo, hi = region_start // width, math.ceil(region_end / width)
-            for first, last in finite_runs(log2[lo:hi]):
+            for first, last in finite_runs(transformed[lo:hi]):
                 a, b = lo + int(first), lo + int(last)
-                signal = log2[a:b]
+                signal = transformed[a:b]
                 if method == 'bins':
                     ends = range(1, len(signal) + 1)
                 elif len(signal) < 4:
@@ -127,7 +144,9 @@ def analyse(track, width, *, delta=False, baseline=2., method='kernel', penalty=
                     start = max(region_start, (a + previous) * width)
                     end = min(region_end, (a + stop) * width)
                     counts[state + '_bp'] += end - start
-                    row = dict(chrom=chrom, start=start, end=end, state=state, median_log2=median)
+                    row = dict(chrom=chrom, start=start, end=end, state=state,
+                               median_signal=median, signal_units='difference' if delta else 'log2')
+                    row['median_difference' if delta else 'median_log2'] = median
                     segments.append(row)
                     previous = stop
         callable_bp = sum(counts.values())
@@ -164,6 +183,9 @@ def analyse(track, width, *, delta=False, baseline=2., method='kernel', penalty=
 
     if not totals['callable_bp']:
         raise ValueError('No callable autosomal bases')
+    totals.update(baseline=float(baseline), baseline_method=baseline_method,
+                  differential_offset=0., signal_units='difference' if delta else 'log2',
+                  gain_threshold=float(gain), loss_threshold=float(loss))
     totals['altered_bp'] = totals['gain_bp'] + totals['loss_bp']
     for state in ('gain', 'loss', 'neutral', 'altered'):
         totals[state + '_fraction'] = totals[state + '_bp'] / totals['callable_bp']
@@ -257,10 +279,13 @@ def plot_burden(track, summary, chromosomes, segments, outdir, masks=None):
                 for axis in (ax, calls):
                     axis.axvspan(cursor / 1e6, (cursor + display_span) / 1e6, color='#F3F4F5', zorder=0)
             values = track[chrom]
-            copies = values + baseline if settings['source'] in ('difference', 'paired') else values
-            good = np.isfinite(copies) & (copies >= 0)
-            signal = np.full(len(copies), np.nan)
-            signal[good] = np.log2(np.maximum(copies[good], baseline * 1e-6) / baseline)
+            differential = settings['source'] in ('difference', 'paired')
+            good = np.isfinite(values) & ((values >= 0) | differential)
+            signal = np.full(len(values), np.nan)
+            if differential:
+                signal[good] = values[good] - baseline
+            else:
+                signal[good] = np.log2(np.maximum(values[good], baseline * 1e-6) / baseline)
             # Display decimation affects only scatter, never segmentation or bp counts.
             stride = max(1, math.ceil(len(values) / 2500))
             indices = np.arange(0, len(values), stride)
@@ -281,7 +306,7 @@ def plot_burden(track, summary, chromosomes, segments, outdir, masks=None):
             start, end = (offset + display_positions(segment['chrom'],
                                                        [segment['start'], segment['end']])) / 1e6
             color = colors[segment['state']]
-            y = np.clip(segment['median_log2'], -2, 2)
+            y = np.clip(segment['median_signal'], -2, 2)
             lines.append([(start, y), (end, y)])
             line_colors.append(color)
             calls.broken_barh([(start, end-start)], (.2, .6), facecolors=color, linewidth=0)
@@ -303,7 +328,7 @@ def plot_burden(track, summary, chromosomes, segments, outdir, masks=None):
                             axis.axvspan((offsets[chrom] + start) / 1e6,
                                          (offsets[chrom] + end) / 1e6,
                                          facecolor='white', edgecolor='none', zorder=4)
-        ax.set(xlim=(0, cursor / 1e6), ylim=(-2.15, 2.15), ylabel='Log2 copy-number signal')
+        ax.set(xlim=(0, cursor / 1e6), ylim=(-2.15, 2.15), ylabel='Median-centred difference' if summary['signal_units']=='difference' else 'Log2 copy-number signal')
         ax.tick_params(axis='x', labelbottom=False, bottom=False)
         ax.spines['bottom'].set_visible(False)
         ax.set_title(f"{Path(settings['input']).parent.name} - CNV Load", loc='left', fontsize=11, weight='normal', pad=10)
@@ -373,9 +398,11 @@ def main():
     parser.add_argument('--bin-width', type=int, help='Required if metadata has no bin_width')
     parser.add_argument('--method', choices=['kernel', 'bins'], default='kernel')
     parser.add_argument('--penalty', type=float, help='Defaults to saved ROBIN penalty, otherwise 10')
-    parser.add_argument('--baseline', type=float, default=2., help='Expected autosomal copy number')
+    parser.add_argument('--baseline', type=float, default=None, help='Fixed baseline override; default is autosomal median')
     parser.add_argument('--gain-threshold', type=float, default=.3, help='Log2 gain threshold')
     parser.add_argument('--loss-threshold', type=float, default=-.3, help='Log2 loss threshold')
+    parser.add_argument('--difference-gain-threshold', type=float, default=.5, help='Gain threshold in median-centred difference units')
+    parser.add_argument('--difference-loss-threshold', type=float, default=-.5, help='Loss threshold in median-centred difference units')
     centromeres = parser.add_mutually_exclusive_group()
     centromeres.add_argument('--centromere-bed', type=Path, help='Build-compatible centromere BED; no mask if omitted')
     centromeres.add_argument('--no-centromere-mask', action='store_true', help='Disable default ROBIN centromere masking')
@@ -418,8 +445,11 @@ def main():
         width = args.bin_width if args.bin_width is not None else metadata.get('bin_width')
         if width is None or int(width) != width or width <= 0:
             raise ValueError('A positive integer bin width is required in metadata or --bin-width')
+        differential = source in ('difference', 'paired')
+        if differential:
+            args.gain_threshold, args.loss_threshold = args.difference_gain_threshold, args.difference_loss_threshold
         penalty = args.penalty if args.penalty is not None else float(metadata.get('penalty_value', 10))
-        if not all(np.isfinite(v) for v in (penalty, args.baseline, args.gain_threshold, args.loss_threshold)) or penalty <= 0 or args.baseline <= 0 or not args.loss_threshold < 0 < args.gain_threshold:
+        if not all(np.isfinite(v) for v in (penalty, args.gain_threshold, args.loss_threshold)) or penalty <= 0 or (args.baseline is not None and (not np.isfinite(args.baseline) or (not differential and args.baseline <= 0))) or not args.loss_threshold < 0 < args.gain_threshold:
             raise ValueError('Require positive finite baseline/penalty and loss < 0 < gain thresholds')
         track = load_track(path)
         reference_path = None
@@ -445,7 +475,7 @@ def main():
                 lengths[chrom] = int(length)
         masks, centromere_path = resolve_masks(args.centromere_bed, args.exclude_bed, args.no_centromere_mask)
         summary, chromosomes, segments = analyse(track, int(width), delta=source in ('difference', 'paired'), baseline=args.baseline, method=args.method, penalty=penalty, gain=args.gain_threshold, loss=args.loss_threshold, lengths=lengths, masks=masks, whole_fraction=args.whole_chromosome_fraction)
-        summary['settings'] = dict(input=str(path.resolve()), source=source, reference=str(reference_path.resolve()) if reference_path else None, bin_width=int(width), method=args.method, kernel='linear' if args.method == 'kernel' else None, penalty=penalty, baseline=args.baseline, gain_threshold=args.gain_threshold, loss_threshold=args.loss_threshold, exclude_bed=str(args.exclude_bed) if args.exclude_bed else None, chrom_sizes=str(args.chrom_sizes) if args.chrom_sizes else None, denominator='finite nonnegative unmasked represented autosomal bases', numpy_version=np.__version__)
+        summary['settings'] = dict(input=str(path.resolve()), source=source, reference=str(reference_path.resolve()) if reference_path else None, bin_width=int(width), method=args.method, kernel='linear' if args.method == 'kernel' else None, penalty=penalty, baseline=summary['baseline'], gain_threshold=args.gain_threshold, loss_threshold=args.loss_threshold, exclude_bed=str(args.exclude_bed) if args.exclude_bed else None, chrom_sizes=str(args.chrom_sizes) if args.chrom_sizes else None, denominator='finite unmasked represented autosomal bases; nonnegative required for linear profiles', numpy_version=np.__version__)
         summary['settings']['whole_chromosome_fraction'] = args.whole_chromosome_fraction
         summary['settings']['whole_chromosome_bp'] = 'supporting altered bp, already included in gain/loss totals'
         import hashlib

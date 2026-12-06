@@ -1,4 +1,4 @@
-"""Prepare sample-mode CNV cohorts from explicit user manifests."""
+"""Prepare linear or differential CNV cohorts from explicit manifests."""
 import csv
 import gzip
 import hashlib
@@ -7,8 +7,8 @@ import math
 from pathlib import Path
 import shutil
 
-from cnv_load import canonical, load_map, load_track, read_intervals
-from cohort import CHROMS, load_lengths, save_csv
+from .core import canonical, load_map, load_track, read_intervals
+from .cohort import CHROMS, save_csv
 
 
 def table(path, required):
@@ -79,8 +79,11 @@ def sha(path):
 
 
 def prepare(args):
+    source = 'sample' if args.profile == 'CNV' else 'difference'
+    filename = args.profile + '.npy'
+    signal_transform = 'median_centred_difference' if source=='difference' else 'median_ratio_log2'
     if args.samples.is_dir():
-        samples = [dict(sample=args.samples.name, cnv_path=str(args.samples/'CNV.npy'))]
+        samples = [dict(sample=args.samples.name, cnv_path=str(args.samples/filename))]
     else:
         samples = table(args.samples, ['sample','cnv_path'])
     if not samples:raise ValueError('Samples manifest contains no samples')
@@ -106,9 +109,9 @@ def prepare(args):
     for row in samples:
         path=file_path(row['cnv_path'],args.samples.parent)
         if path.is_dir():
-            path=path/'CNV.npy'
-        if path.name in ('CNV2.npy','CNV3.npy'):
-            raise ValueError(f'{row["sample"]}: supply sample CNV.npy, not a reference/difference array')
+            path=path/filename
+        if path.name == 'CNV2.npy' or (path.name in ('CNV.npy','CNV3.npy') and path.name != filename):
+            raise ValueError(f'{row["sample"]}: input filename does not match --profile {args.profile}')
         metadata_value=row.get('metadata_path','').strip()
         metadata=file_path(metadata_value,args.samples.parent) if metadata_value else path.parent/'CNV_dict.npy'
         width=row.get('bin_width','').strip()
@@ -126,7 +129,7 @@ def prepare(args):
     signature=dict(samples_sha256=sha(args.samples) if args.samples.is_file() else None, reference_sha256=sha(args.reference),
         mask_sha256=sha(args.mask_bed) if args.mask_bed else None,
         bin_inputs=[dict(sample=r['sample'],path=str(p),sha256=sha(p),bin_width=w) for r,p,m,w in validated],
-        settings=dict(baseline=args.baseline,gain=args.gain_threshold,loss=args.loss_threshold,
+        settings=dict(signal_transform=signal_transform,profile=args.profile,baseline=args.baseline,gain=args.gain_threshold,loss=args.loss_threshold,
                       penalty=args.penalty,whole_fraction=args.whole_fraction))
     if (out/'analysis_config.json').exists():
         if not existing.exists() or json.loads(existing.read_text())['analysis_signature']!=signature:
@@ -142,26 +145,26 @@ def prepare(args):
         sample=row['sample'];directory=out/'inputs'/sample;directory.mkdir(exist_ok=True)
         meta=directory/'metadata.json'
         meta.write_text(json.dumps(dict(bin_width=width,original_sample_array=str(path),
-                        original_metadata=str(original_metadata),input_kind='sample'),indent=2)+'\n')
+                        original_metadata=str(original_metadata),input_kind=source),indent=2)+'\n')
         classification=annotations.get(sample,{}).get('classification','').strip()
         if classification:
             classification_record=dict(classification=classification,method='explicit CSV override',
                 source=str(args.classifications),sha256=sha(args.classifications))
         else:
-            from cohort_classification import classify
+            from .tracks import classify
             classification_record=classify(path.parent,sha)
             classification=classification_record['classification']
         (out/'calls'/sample).mkdir(exist_ok=True)
         (out/'calls'/sample/'classification_provenance.json').write_text(
             json.dumps(classification_record,indent=2)+'\n')
         coverage=coverages.get(sample,{}).get('coverage_x','').strip()
-        manifest.append(dict(sample=sample,input=str(path),metadata=str(meta),source='sample',
+        manifest.append(dict(sample=sample,input=str(path),metadata=str(meta),source=source,
             bin_width=width,enabled='1',group_override=classification,
             nanopore_group=classification,nhs_panel_group='',row_order=row.get('row_order',''),
             coverage_x=coverage,coverage_source=str(args.coverage) if coverage else ''))
         # Read sequencing depth from this sample's ROBIN output, independently of CNV calls.
         if not coverage:
-            from cohort_coverage import coverage_for
+            from .tracks import coverage_for
             (out/'calls'/sample).mkdir(exist_ok=True)
             coverage_for(manifest[-1], out/'calls'/sample, lengths, sha, refresh=True)
     save_csv(out/'samples.csv',manifest)
@@ -169,8 +172,8 @@ def prepare(args):
         centromere_bed=str(mask),mask_disabled=not bool(args.mask_bed),
         gain_threshold=args.gain_threshold,loss_threshold=args.loss_threshold,
         penalty=args.penalty,baseline=args.baseline,whole_fraction=args.whole_fraction,
-        method='kernel',reference_build='user-supplied; input coordinate compatibility must be established',
-        source_selection='explicit samples manifest, sample CNV.npy only')
+        method='kernel',signal_transform=signal_transform,reference_build='user-supplied; input coordinate compatibility must be established',
+        source_selection=f'explicit samples manifest, {filename}')
     if (out/'analysis_config.json').exists():
         previous=json.loads((out/'analysis_config.json').read_text())
         if previous!=config:raise ValueError('Analysis settings changed; choose a new output directory')
@@ -179,5 +182,5 @@ def prepare(args):
         classifications_sha256=sha(args.classifications) if args.classifications else None,
         coverage=str(args.coverage),coverage_sha256=sha(args.coverage) if args.coverage else None,
         reference=str(args.reference)),indent=2)+'\n')
-    print(f'Prepared {len(manifest)} samples; sample-mode input; mask '+('enabled' if args.mask_bed else 'disabled'),flush=True)
+    print(f'Prepared {len(manifest)} samples; {args.profile} input; mask '+('enabled' if args.mask_bed else 'disabled'),flush=True)
     return out

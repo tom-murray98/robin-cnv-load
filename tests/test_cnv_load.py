@@ -1,9 +1,50 @@
 import unittest
 import numpy as np
-from cnv_load import analyse, subtract, resolve_masks, compressed_positions
+from robin_cnv_load.core import analyse as analyse_default, subtract, resolve_masks, compressed_positions
+
+
+def analyse(*args, **kwargs):
+    kwargs.setdefault("baseline", 2.)
+    return analyse_default(*args, **kwargs)
 
 
 class BurdenTests(unittest.TestCase):
+    def test_default_median_across_autosomal_bins(self):
+        track = {'chr1': np.array([3., 3., 3., 6.]),
+                 'chr2': np.array([1., np.nan, -1.]), 'chrX': np.full(100, 100.)}
+        total, _, _ = analyse_default(track, 10, method='bins')
+        self.assertEqual(total['baseline'], 3.)
+        self.assertEqual(total['baseline_method'], 'autosomal_median')
+        self.assertEqual((total['gain_bp'], total['loss_bp'], total['neutral_bp']), (10, 10, 30))
+        # Entire-genome pooling, not a median of chromosome medians.
+        total, _, _ = analyse_default({'chr1': np.full(9, 3.), 'chr2': np.array([8.])}, 10, method='bins')
+        self.assertEqual(total['baseline'], 3.)
+
+    def test_differential_median_negative_values_and_translation_invariance(self):
+        values = np.array([-5., -1., -1., -1., 1., np.nan])
+        total, _, segments = analyse_default({'chr1':values}, 10, delta=True, method='bins')
+        self.assertEqual(total['baseline'], -1.)
+        self.assertEqual(total['differential_offset'], 0.)
+        self.assertEqual(total['signal_units'], 'difference')
+        self.assertEqual((total['gain_bp'],total['loss_bp'],total['neutral_bp']), (10,10,30))
+        self.assertEqual(total['unknown_bp'],10)
+        self.assertTrue(all('median_difference' in s and 'median_log2' not in s for s in segments))
+        shifted = analyse_default({'chr1':values+100}, 10, delta=True, method='bins')[0]
+        self.assertEqual(shifted['baseline'],99.)
+        self.assertEqual(total['altered_percent'],shifted['altered_percent'])
+        zero = analyse_default({'chr1':np.zeros(10)}, 10, delta=True)[0]
+        self.assertEqual(zero['baseline'],0.)
+        self.assertEqual(zero['altered_percent'],0.)
+        with self.assertRaisesRegex(ValueError, 'baseline'):
+            analyse_default({'chr1':np.zeros(10)},10)
+
+    def test_differential_thresholds_are_in_difference_units(self):
+        values = {'chr1':np.array([-1., 0., 0., 0., .4, .8])}
+        default = analyse_default(values,10,delta=True,method='bins')[0]
+        strict = analyse_default(values,10,delta=True,method='bins',gain=.9,loss=-1.1)[0]
+        self.assertEqual((default['gain_bp'],default['loss_bp']),(10,10))
+        self.assertEqual(strict['altered_bp'],0)
+
     def test_exact_bp_mask_nan_and_chromosome_end(self):
         track = {'chr1': np.array([2., 4., 0., np.nan, 2.])}
         total, _, segments = analyse(track, 100, method='bins', lengths={'chr1': 450}, masks={'chr1': [(125, 175), (150, 190)]})
@@ -17,7 +58,7 @@ class BurdenTests(unittest.TestCase):
         self.assertEqual(sum(s['end'] - s['start'] for s in segments), 285)
 
     def test_difference_neutral_zero_and_negative_loss(self):
-        total, _, _ = analyse({'chr1': np.array([0., 1., -1., -2.])}, 10, method='bins', delta=True)
+        total, _, _ = analyse({'chr1': np.array([0., 1., -1., -2.])}, 10, method='bins', delta=True, baseline=0.)
         self.assertEqual((total['gain_bp'], total['loss_bp'], total['neutral_bp']), (10, 20, 10))
 
     def test_kernel_detects_known_blocks_and_whole_chromosome(self):

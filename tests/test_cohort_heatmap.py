@@ -1,6 +1,6 @@
 import unittest
 import numpy as np
-from cohort_heatmap import rasterise
+from robin_cnv_load.tracks import rasterise
 
 class HeatmapTests(unittest.TestCase):
     def test_bp_weighted_mean_unknown_and_mask_compression(self):

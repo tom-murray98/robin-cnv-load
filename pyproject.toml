@@ -11,8 +11,8 @@ requires-python = ">=3.10"
 dependencies = ["numpy>=1.24", "scipy>=1.10", "ruptures>=1.1.9", "matplotlib>=3.6"]
 
 [project.scripts]
-cnv-load = "cnv_load_cli:main"
-cnv-load-plot = "cnv_load_plot_cli:main"
+cnv-load = "robin_cnv_load.cli:analyse_main"
+cnv-load-plot = "robin_cnv_load.cli:plot_main"
 
-[tool.setuptools]
-py-modules = ["cnv_load", "cohort", "cohort_classification", "cohort_coverage", "cohort_heatmap", "manifest_workflow", "cnv_load_cli", "cnv_load_plot_cli"]
+[tool.setuptools.packages.find]
+include = ["robin_cnv_load*"]

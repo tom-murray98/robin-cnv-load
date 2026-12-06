@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 import numpy as np
-from cohort import votes, normalise, cache_one, save_csv, render, digest
+from robin_cnv_load.cohort import votes, normalise, cache_one, save_csv, digest
+from robin_cnv_load.plotting import render
 
 
 def record(classifier, label, probes=100, timestamp='2026-01-01'):

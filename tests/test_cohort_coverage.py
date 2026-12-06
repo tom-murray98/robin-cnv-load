@@ -1,7 +1,7 @@
 import tempfile
 from pathlib import Path
 import unittest
-from cohort_coverage import calculate
+from robin_cnv_load.tracks import calculate
 
 class CoverageTests(unittest.TestCase):
     def test_reference_length_weighted_depth_includes_zero_depth_bases(self):

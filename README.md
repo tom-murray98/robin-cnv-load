@@ -54,7 +54,8 @@ Coverage is the chromosome-length-weighted mean autosomal depth from
 
 Missing/blank overrides use the automatic values. Templates are in `examples/`.
 
-## Calculation and outputs
+<details>
+<summary>Calculation and outputs</summary>
 
 The baseline is each sample's median across chromosomes 1–22, before masking.
 CNV uses finite, nonnegative bins and requires a positive median. CNV3 uses all
@@ -77,3 +78,5 @@ Figures and audit tables are in `results/plots/`; calls, resolved baselines and
 provenance are in `results/calls/`. Heatmaps show the raw linear CNV.npy profile,
 including when calls use CNV3. New profiles or analysis settings require a new
 output directory. Run `cnv-load --help` for all options.
+
+</details>

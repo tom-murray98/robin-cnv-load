@@ -1,4 +1,4 @@
-# ROBIN CNV Load
+e# ROBIN CNV Load
 
 Calculate autosomal CNV Load and plot stacked genome tracks grouped by methylation
 classification. Gains are blue, losses red, with optional copy-number heatmaps.
@@ -8,7 +8,7 @@ classification. Gains are blue, losses red, with optional copy-number heatmaps.
 Requires Python 3.10 or newer. From the repository:
 
 ```bash
-python -m pip install .
+python -m pip install
 ```
 
 ## Run
@@ -19,7 +19,7 @@ cnv-load --samples /path/to/robin/sample_output \
   --output-dir results
 ```
 
-The sample directory supplies `CNV.npy`, `CNV_dict.npy` (bin width), classifier
+The sample directory supplies `CNV.npy`, `CNV_dict.npy` (forbin width), classifier
 score CSVs and `coverage_main.csv`. The reference must match the arrays' genome
 build; FASTA, `.fai` and chromosome sizes files are accepted. Use trusted NumPy
 inputs only, as ROBIN dictionaries require pickle loading.

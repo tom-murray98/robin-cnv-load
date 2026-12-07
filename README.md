@@ -1,7 +1,7 @@
 e# ROBIN CNV Load
 
 Calculate autosomal CNV Load and plot stacked genome tracks grouped by methylation
-classification. Gains are blue, losses red, with optional copy-number heatmaps.
+classification. Gains are blue, losses red, with optional copy-number heatmap comparison. Uses ROBIN output dir an input.
 
 ## Install
 

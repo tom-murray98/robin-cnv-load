@@ -41,7 +41,7 @@ explicit array paths must agree with the selected profile.
 ## Classification and coverage
 
 Classification defaults to a majority vote across the highest-scoring class from
-each available NanoDX, PanNanoDX, Sturgeon and random forest caller, using its
+each available crossNN, PanNanoDX, Sturgeon and random forest caller, using its
 most complete/latest prediction. Class names are harmonised. More than half of
 valid callers must agree; otherwise the label is `No majority`. A lone caller is
 labelled `Single classifier`; absent results are `Unclassified`.
